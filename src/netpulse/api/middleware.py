@@ -11,6 +11,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from netpulse.core.clock import ClockGuard
 from netpulse.core.config import Settings
 from netpulse.core.errors import ErrorCode, error_response
+from netpulse.core.lifecycle import Lifecycle
 from netpulse.core.security import verify_token
 from netpulse.core.trace import resolve_trace_id, trace_scope
 
@@ -96,6 +97,27 @@ class RequestLogMiddleware:
                     "duration_ms": round(self._guard.elapsed_since(start) * 1000.0, 1),
                 },
             )
+
+
+class DrainingMiddleware:
+    """Returns 503 to anything that reaches the application while shutting down."""
+
+    def __init__(self, app: ASGIApp, lifecycle: Lifecycle) -> None:
+        self.app = app
+        self._lifecycle = lifecycle
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] in ("http", "websocket") and self._lifecycle.draining:
+            if scope["type"] == "websocket":
+                await receive()
+                await send({"type": "websocket.close", "code": 1013})
+                return
+            response = error_response(
+                503, ErrorCode.SERVER_SHUTTING_DOWN, "The daemon is shutting down."
+            )
+            await response(scope, receive, send)
+            return
+        await self.app(scope, receive, send)
 
 
 class LocalhostGuardMiddleware:

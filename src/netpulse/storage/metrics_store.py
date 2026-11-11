@@ -158,6 +158,10 @@ class MetricsStore:
                 counts[key] = conn.execute(
                     f"DELETE FROM {table} WHERE {column} < ?", (cutoff,)
                 ).rowcount
+            counts["idempotency_keys"] = conn.execute(
+                "DELETE FROM idempotency_keys WHERE job_status != 'RUNNING' AND expires_epoch <= ?",
+                (now_epoch,),
+            ).rowcount
         return RetentionReport(**counts)
 
 
