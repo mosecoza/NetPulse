@@ -12,5 +12,13 @@ dependencies = [
     "uvicorn>=0.30,<1",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "httpx2>=2,<3",
+]
+
+[project.scripts]
+netpulse = "netpulse.main:main"
+
 [tool.setuptools.packages.find]
 where = ["src"]

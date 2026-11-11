@@ -62,6 +62,8 @@ Every monitored fault domain transitions through five deterministic states:
 4. RECOVERING: Probe checks begin succeeding, awaiting the asymmetric clear-recovery window (10/10 consecutive healthy samples over 10s) to prevent alert flapping during unstable links.
 5. RESOLVED: Recovery window satisfied; anomaly_events.end_time (RFC 3339 UTC) and duration_ms / duration_sec (monotonic delta) are finalized, and the state returns to HEALTHY.
 
+Event timing: start_time is the UTC time of the first breaching sample of the episode. end_time is the UTC time of the first sample of the qualifying healthy recovery run, so the recovery window itself is not counted as outage time. duration_ms is the monotonic delta between those two samples (never a wall-clock subtraction); duration_sec is that value rounded to the nearest whole second. The RESOLVED transition is emitted when the recovery window completes. A breach that clears before reaching ACTIVE_FAULT is a TRANSIENT_ANOMALY: it is counted in metrics only and writes no anomaly_events row.
+
 ### 3.2 Probe Cadence & Targets
 
 - Gateway Target: Auto-detected default gateway IP (1000 ms cadence, 800 ms monotonic timeout).
@@ -167,7 +169,9 @@ All REST endpoints require X-NetPulse-Token: &lt;session_token&gt; and support X
 - SystemState: HEALTHY | SUSPECT | ACTIVE_FAULT | RECOVERING
 - JobStatus: RUNNING | COMPLETED | FAILED | DEFERRED
 - SignalCode: GATEWAY_OK | GATEWAY_TIMEOUT | GATEWAY_HIGH_RTT | ARP_STALE | EXT_ICMP_TIMEOUT | EXT_TCP443_TIMEOUT | EXT_HIGH_RTT_OR_LOSS | UPSTREAM_DELTA_FLAT | SYS_DNS_FAIL | DOH_CONTROL_OK | TRANSPORT_OK | WIFI_CONNECTED | WIFI_DISCONNECTED_OR_WEAK
-- ErrorCode: UNAUTHORIZED | FORBIDDEN_ORIGIN | CONSENT_REQUIRED | INVALID_TARGET_DOMAIN | INVALID_PAYLOAD_PRECISION | INVALID_PAYLOAD_RANGE | JOB_ALREADY_RUNNING | PROBE_COOLDOWN_ACTIVE | INTERNAL_ERROR
+- ErrorCode: UNAUTHORIZED | FORBIDDEN_ORIGIN | CONSENT_REQUIRED | INVALID_TARGET_DOMAIN | INVALID_PAYLOAD_PRECISION | INVALID_PAYLOAD_RANGE | JOB_ALREADY_RUNNING | PROBE_COOLDOWN_ACTIVE | NOT_FOUND | METHOD_NOT_ALLOWED | SERVER_SHUTTING_DOWN | INTERNAL_ERROR
+- Error mapping: FORBIDDEN_ORIGIN covers both a disallowed Origin and a disallowed Host (403). Framework-level 404 and 405 use NOT_FOUND and METHOD_NOT_ALLOWED; requests reaching the application while draining receive 503 SERVER_SHUTTING_DOWN. Unmapped request validation failures use 422 INVALID_PAYLOAD_RANGE.
+- Job failure reasons: DAEMON_RESTARTED | DAEMON_SHUTDOWN | CONSENT_REVOKED
 
 ### 7.2 Standard Error Envelope
 

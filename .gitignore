@@ -8,3 +8,7 @@ dist/
 *.db-wal
 *.db-shm
 session.token
+/Below is the complete, Trello-compatible.md
+/learn.code-workspace
+/netpulse_trello_board.json.json
+/NETPULSE_WBS_REVIEW.md
