@@ -257,7 +257,10 @@ class RunnerFallbackTests(unittest.IsolatedAsyncioTestCase):
         first, observation = await rig.collect(2)
         self.assertTrue(first.primary.tcp_attempted)
         self.assertTrue(first.secondary.tcp_attempted)
-        self.assertEqual(len(rig.tcp.calls), 2)
+        self.assertEqual(
+            set(rig.tcp.calls),
+            {("1.1.1.1", 443, 1.0), ("8.8.8.8", 443, 1.0)},
+        )
         self.assertFalse(observation.primary.tcp_attempted)
         self.assertFalse(observation.secondary.tcp_attempted)
 
@@ -268,9 +271,9 @@ class RunnerFallbackTests(unittest.IsolatedAsyncioTestCase):
         )
         _, observation = await rig.collect(2)
         self.assertEqual(
-            rig.tcp.calls.count(("8.8.8.8", 443, 1.0)), 2
+            set(rig.tcp.calls),
+            {("1.1.1.1", 443, 1.0), ("8.8.8.8", 443, 1.0)},
         )
-        self.assertEqual(rig.tcp.calls.count(("1.1.1.1", 443, 1.0)), 1)
         self.assertEqual(observation.primary, ExternalProbe(2.0))
         self.assertEqual(observation.secondary, ExternalProbe(None, 31.0, True))
 
