@@ -9,7 +9,6 @@ from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
-
 from support import ManualClock
 
 from netpulse.core.clock import ClockGuard

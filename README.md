@@ -56,7 +56,10 @@ Requires Python 3.11 or later. From the project root:
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\python -m pip install -e ".[dev]"
+.\.venv\Scripts\python -m ruff check src tests
 .\.venv\Scripts\python -m unittest discover -s tests
+.\.venv\Scripts\python -m build
+.\.venv\Scripts\python -m twine check --strict "dist/*"
 ```
 
 On macOS or Linux, use `python3 -m venv .venv` and
@@ -71,5 +74,45 @@ directory (`%LOCALAPPDATA%\NetPulse` on Windows, `~/.config/netpulse` elsewhere)
 readable only by the current user. `/api/*` requests need the `X-NetPulse-Token`
 header and `/ws/*` handshakes need `?token=`. There are no application endpoints yet
 beyond `/api/openapi.json`.
+
+## Automation and releases
+
+Pull requests and pushes to `master` run Ruff, Python compilation, the full
+unittest suite, and package build validation in GitHub Actions. Python
+3.12 and 3.13 also receive installed-package smoke tests. CodeQL scans Python on
+pull requests, pushes, and weekly.
+
+Publishing starts from a **published** GitHub Release, not from a tag alone.
+Create a stable `vX.Y.Z` tag whose version exactly matches `project.version` in
+`pyproject.toml`. The workflow validates the match, builds the wheel and source
+distribution, publishes `netpulse-local` to PyPI, builds multi-platform images for
+`ghcr.io/mosecoza/netpulse`, and attaches the Python distributions to that
+GitHub Release. Drafts and GitHub pre-releases do not publish.
+
+Before the first PyPI release, configure a PyPI trusted publisher for:
+
+- owner and repository: `mosecoza/NetPulse`;
+- workflow: `release.yml`;
+- GitHub environment: `pypi`.
+
+No PyPI token belongs in this repository. Create the `pypi` GitHub environment
+with appropriate required reviewers if desired. GHCR uses the workflow's
+short-lived `GITHUB_TOKEN`; repository Actions settings must allow package write
+access.
+
+To build and run the container locally:
+
+```powershell
+docker build -t netpulse-local .
+docker run --rm --name netpulse --network host `
+  -v netpulse-data:/var/lib/netpulse `
+  netpulse-local
+```
+
+NetPulse deliberately binds to `127.0.0.1`, not `0.0.0.0`. The example therefore
+uses host networking, which is supported on Linux hosts and some Docker Desktop
+configurations; ordinary bridge networking cannot reach the container's loopback
+listener or give it the host's network interfaces. The data volume keeps SQLite
+and the per-boot token under `/var/lib/netpulse`.
 
 Agent and parallel-work rules: [.github/copilot-instructions.md](.github/copilot-instructions.md).

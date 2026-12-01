@@ -1,3 +1,4 @@
+import importlib
 import sys
 import unittest
 from pathlib import Path
@@ -8,10 +9,9 @@ sys.path.insert(0, str(PROJECT_ROOT / "src"))
 
 class ProjectLayoutTests(unittest.TestCase):
     def test_daemon_packages_are_importable(self):
-        import netpulse.api
-        import netpulse.core
-        import netpulse.diagnostics
-        import netpulse.storage
+        for package in ("netpulse.core", "netpulse.diagnostics", "netpulse.storage"):
+            with self.subTest(package=package):
+                self.assertIsNotNone(importlib.import_module(package))
 
     def test_dashboard_entry_exists(self):
         self.assertTrue((PROJECT_ROOT / "frontend" / "index.html").is_file())

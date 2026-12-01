@@ -8,8 +8,8 @@ from unittest import mock
 from job_support import AUTH, ENDPOINT, K1, K2, FakeJobRunner, RuntimeFixture
 
 from netpulse.core.enums import JobFailureReason, JobStatus
-from netpulse.core.jobs import JobOutcome, ReserveOutcome
 from netpulse.core.ids import RUN_ID_RE, TRACE_ID_RE
+from netpulse.core.jobs import JobOutcome, ReserveOutcome
 from netpulse.storage.database import Database
 from netpulse.storage.idempotency import KEYLESS_PREFIX, IdempotencyStore
 from netpulse.storage.metrics_store import MetricsStore

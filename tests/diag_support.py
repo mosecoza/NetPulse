@@ -4,15 +4,21 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from support import ManualClock
+
 from netpulse.diagnostics.engine import DiagnosticEngine
-from netpulse.diagnostics.events import DiagnosticEvent, FaultOpened, FaultResolved, TransientAnomaly
+from netpulse.diagnostics.events import (
+    DiagnosticEvent,
+    FaultOpened,
+    FaultResolved,
+    TransientAnomaly,
+)
 from netpulse.diagnostics.observation import (
     DnsProbe,
     ExternalProbe,
     Observation,
     WifiState,
 )
-from support import ManualClock
 
 UP = ExternalProbe(icmp_rtt_ms=20.0, tcp_rtt_ms=20.0, tcp_attempted=True)
 DOWN = ExternalProbe(icmp_rtt_ms=None, tcp_rtt_ms=None, tcp_attempted=True)

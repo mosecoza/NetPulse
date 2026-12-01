@@ -8,18 +8,17 @@ from unittest import mock
 
 from diag_support import OUTAGE_TICK, make_observation
 from support import ManualClock
+from test_probers import FakeSleep, Scripted
 
-from netpulse.core.enums import SystemState
 from netpulse.core.config import Settings
+from netpulse.core.enums import ConfidenceLevel, FaultCode, SystemState
 from netpulse.diagnostics.collector import DiagnosticCollector
 from netpulse.diagnostics.events import FaultOpened
-from netpulse.core.enums import ConfidenceLevel, FaultCode
 from netpulse.diagnostics.probers import ProbeDrivers, ProbeRunner, ProbeTargets
 from netpulse.runtime import Runtime
 from netpulse.storage.database import Database
 from netpulse.storage.metrics_store import EventStore, MetricsStore
 from netpulse.storage.ring_buffer import RingBuffer
-from test_probers import FakeSleep, Scripted
 
 
 class CollectorTests(unittest.IsolatedAsyncioTestCase):

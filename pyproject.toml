@@ -6,6 +6,7 @@ build-backend = "setuptools.build_meta"
 name = "netpulse-local"
 version = "0.1.0"
 description = "Local network diagnostics daemon and dashboard"
+readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
     "fastapi>=0.115,<1",
@@ -15,7 +16,10 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = [
+    "build>=1.2,<2",
     "httpx2>=2,<3",
+    "ruff>=0.9,<1",
+    "twine>=5,<7",
 ]
 
 [project.scripts]
@@ -23,3 +27,11 @@ netpulse = "netpulse.main:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+extend-exclude = ["frontend"]
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]

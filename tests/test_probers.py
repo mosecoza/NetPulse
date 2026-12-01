@@ -13,6 +13,8 @@ import uuid
 from collections.abc import Callable
 from unittest import mock
 
+from support import ManualClock
+
 from netpulse.core.enums import FaultCode, SystemState
 from netpulse.diagnostics.engine import DiagnosticEngine
 from netpulse.diagnostics.events import FaultOpened
@@ -30,7 +32,6 @@ from netpulse.diagnostics.probers import (
     UrllibDohDriver,
     random_probe_name,
 )
-from support import ManualClock
 
 GATEWAY = "192.168.1.1"
 HANG = object()

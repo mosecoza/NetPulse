@@ -16,6 +16,7 @@ from diag_support import (
     external,
     wifi,
 )
+
 from netpulse.core.clock import MonotonicRegressionError
 from netpulse.core.enums import ConfidenceLevel, FaultCode, SignalCode, SystemState
 from netpulse.diagnostics.engine import DiagnosticEngine

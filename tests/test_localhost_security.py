@@ -8,7 +8,6 @@ import unittest
 from pathlib import Path
 
 from starlette.websockets import WebSocketDisconnect
-
 from support import BASE_URL, TOKEN, AppFixture
 
 from netpulse.core.config import LOOPBACK_HOST, Settings
