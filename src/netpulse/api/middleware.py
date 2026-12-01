@@ -28,6 +28,10 @@ def get_header(scope: Scope, name: bytes) -> str | None:
     return None
 
 
+def count_headers(scope: Scope, name: bytes) -> int:
+    return sum(1 for key, _ in scope.get("headers", ()) if key == name)
+
+
 class TraceContextMiddleware:
     """Binds the request trace_id, echoes it, and converts crashes to envelopes."""
 
@@ -86,6 +90,10 @@ class RequestLogMiddleware:
 
         try:
             await self.app(scope, receive, send_logged)
+        except Exception:
+            # The outer trace middleware turns this into a 500 envelope.
+            status = status or 500
+            raise
         finally:
             logger.info(
                 "request",
@@ -147,7 +155,10 @@ class LocalhostGuardMiddleware:
 
         origin = get_header(scope, b"origin")
         checks_origin = is_ws or scope["method"] in MUTATING_METHODS
-        if checks_origin and origin is not None and origin != self._allowed_origin:
+        if checks_origin and (
+            count_headers(scope, b"origin") > 1
+            or (origin is not None and origin != self._allowed_origin)
+        ):
             await self._reject(scope, receive, send, 403, ErrorCode.FORBIDDEN_ORIGIN, "Origin not allowed.")
             return
 
@@ -156,6 +167,8 @@ class LocalhostGuardMiddleware:
             if is_ws:
                 query = parse_qs(scope.get("query_string", b"").decode("latin-1"))
                 presented = (query.get("token") or [None])[0]
+            elif count_headers(scope, TOKEN_HEADER) > 1:
+                presented = None
             else:
                 presented = get_header(scope, TOKEN_HEADER)
             if not verify_token(presented, self._token):

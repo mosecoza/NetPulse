@@ -69,6 +69,7 @@ class ClockGuard:
         self._on_critical = on_critical
         self._threshold = wall_step_threshold
         self._lock = threading.Lock()
+        self._wall_lock = threading.Lock()
         self._last_mono = clock.monotonic()
         self._ref_mono = self._last_mono
         self._ref_wall = clock.utc_now()
@@ -83,14 +84,22 @@ class ClockGuard:
 
     def monotonic(self) -> float:
         """Return a monotonic reading, failing safely if it regressed."""
-        now = self._clock.monotonic()
         with self._lock:
+            now = self._clock.monotonic()
             regression = self._last_mono - now
             if regression <= 0:
                 self._last_mono = now
         if regression > 0:
             self._fail(f"monotonic clock regressed by {regression:.6f}s")
         return now
+
+    def raw_monotonic(self) -> float:
+        """An unchecked reading that never raises.
+
+        Only for the fail-safe shutdown path, which must still run after a regression
+        has been detected. It must not be used to compute persisted durations.
+        """
+        return self._clock.monotonic()
 
     def elapsed_since(self, start: float) -> float:
         """Seconds elapsed since a prior monotonic reading; never negative."""
@@ -106,9 +115,9 @@ class ClockGuard:
         threshold, otherwise None. The reference point advances either way, so each
         step is reported once and elapsed timers are never adjusted.
         """
-        mono = self.monotonic()
-        wall = self._clock.utc_now()
-        with self._lock:
+        with self._wall_lock:
+            mono = self.monotonic()
+            wall = self._clock.utc_now()
             step = (wall - self._ref_wall).total_seconds() - (mono - self._ref_mono)
             self._ref_wall = wall
             self._ref_mono = mono

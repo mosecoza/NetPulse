@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import sys
 from datetime import datetime, timezone
 from typing import Any
@@ -16,6 +17,25 @@ _STANDARD_ATTRS = frozenset(
 ) | {"message", "asctime", "taskName", "trace_id"}
 
 _factory_installed = False
+
+_TOKEN_QUERY = re.compile(r"([?&]token=)[^\s\"'&]+", re.IGNORECASE)
+
+
+def redact_secrets(text: str) -> str:
+    """Mask session tokens carried in URLs, wherever a library chose to log them."""
+    return _TOKEN_QUERY.sub(r"\1[REDACTED]", text)
+
+
+class RedactingFilter(logging.Filter):
+    """Redacts `?token=` from every record, including Uvicorn's own WebSocket lines."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        redacted = redact_secrets(message)
+        if redacted != message:
+            record.msg = redacted
+            record.args = ()
+        return True
 
 
 def install_trace_record_factory() -> None:
@@ -55,6 +75,7 @@ def configure_logging(level: int = logging.INFO) -> None:
     install_trace_record_factory()
     handler = logging.StreamHandler(sys.stderr)
     handler.setFormatter(JsonFormatter())
+    handler.addFilter(RedactingFilter())
     root = logging.getLogger()
     root.handlers[:] = [handler]
     root.setLevel(level)

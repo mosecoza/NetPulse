@@ -210,6 +210,26 @@ class TaskAndChildShutdownTests(RuntimeTestCase):
 
 
 class ShutdownContractTests(RuntimeTestCase):
+    def test_shutdown_after_monotonic_regression_closes_database(self):
+        from support import ManualClock
+        from netpulse.core.clock import MonotonicRegressionError
+
+        async def scenario():
+            clock = ManualClock()
+            runtime = self.runtime(clock=clock)
+            await runtime.start()
+            clock.mono -= 10
+            with self.assertLogs("netpulse.core.clock", "CRITICAL"):
+                with self.assertRaises(MonotonicRegressionError):
+                    runtime.guard.monotonic()
+            report = await runtime.shutdown()
+            return runtime, report
+
+        runtime, report = asyncio.run(scenario())
+        self.assertTrue(runtime.lifecycle.draining)
+        self.assertFalse(runtime.db.is_open)
+        self.assertTrue(report.clean, report.errors)
+
     def test_shutdown_is_idempotent_and_concurrent_calls_share_one_run(self):
         async def scenario():
             runtime = self.runtime()

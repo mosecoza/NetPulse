@@ -1,3 +1,4 @@
+import threading
 import unittest
 from datetime import datetime, timedelta, timezone
 
@@ -77,6 +78,46 @@ class WallClockStepTests(unittest.TestCase):
 
 
 class MonotonicRegressionTests(unittest.TestCase):
+    def test_concurrent_reads_are_checked_in_sampling_order(self):
+        first_sampled = threading.Event()
+        second_sampled = threading.Event()
+        release_first = threading.Event()
+
+        class InterleavedClock(ManualClock):
+            def monotonic(self):
+                if threading.current_thread().name == "first-clock-reader":
+                    first_sampled.set()
+                    if not release_first.wait(2):
+                        raise TimeoutError("first reader was not released")
+                    return 1.0
+                if threading.current_thread().name == "second-clock-reader":
+                    second_sampled.set()
+                    return 2.0
+                return 0.0
+
+        guard = ClockGuard(InterleavedClock())
+        errors = []
+
+        def read():
+            try:
+                guard.monotonic()
+            except Exception as exc:
+                errors.append(exc)
+
+        first = threading.Thread(target=read, name="first-clock-reader")
+        second = threading.Thread(target=read, name="second-clock-reader")
+        first.start()
+        self.assertTrue(first_sampled.wait(2))
+        second.start()
+        second_sampled.wait(0.1)
+        release_first.set()
+        first.join(2)
+        second.join(2)
+        self.assertFalse(first.is_alive())
+        self.assertFalse(second.is_alive())
+        self.assertEqual(errors, [])
+        self.assertFalse(guard.critical_tripped)
+
     def test_regression_fails_safely_once(self):
         clock = ManualClock()
         calls = []

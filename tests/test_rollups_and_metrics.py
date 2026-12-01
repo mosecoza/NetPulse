@@ -163,6 +163,29 @@ class DailyRecomputeTests(StoreTestCase):
         for i in range(3):
             self.metrics.upsert_minute(MinuteRow(day + 60 * i, 1.0, 10.0, 10.0, 20.0, 20.0, None, 0.0))
 
+    def test_same_day_event_does_not_freeze_incomplete_daily_rollup(self):
+        self.seed_minutes(T0)
+        self.add_event(FaultCode.ISP_OUTAGE, T0 + 100, 30)
+        self.assertIsNone(self.metrics.get_daily(T0))
+        self.metrics.upsert_minute(
+            MinuteRow(T0 + 180, 1.0, 90.0, 90.0, 20.0, 20.0, None, 0.0)
+        )
+        self.assertIn(T0, self.metrics.pending_daily_days(T0 + DAY))
+        row = self.metrics.recompute_daily(T0)
+        self.assertEqual(row.gw_avg_ms, 30.0)
+        self.assertEqual(row.total_outage_sec, 30)
+
+    def test_late_event_preserves_daily_averages_after_partial_pruning(self):
+        self.seed_minutes(T0)
+        self.metrics.recompute_daily(T0)
+        with self.db.write() as conn:
+            conn.execute("DELETE FROM ping_agg_1m WHERE ts_minute = ?", (T0,))
+            conn.execute("UPDATE ping_agg_1m SET gw_avg_ms = 90.0 WHERE ts_minute = ?", (T0 + 60,))
+        self.add_event(FaultCode.ISP_OUTAGE, T0 + 100, 25)
+        row = self.metrics.get_daily(T0)
+        self.assertEqual(row.gw_avg_ms, 10.0)
+        self.assertEqual(row.total_outage_sec, 25)
+
     def test_outage_sums_only_resolved_outage_faults_by_start_day(self):
         self.seed_minutes(T0)
         self.add_event(FaultCode.ISP_OUTAGE, T0 + 100, 30)

@@ -7,6 +7,9 @@ import unittest
 from datetime import datetime
 from pathlib import Path
 
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
 from support import ManualClock
 
 from netpulse.core.clock import ClockGuard
@@ -139,6 +142,22 @@ class QuotaEnforcerTests(QuotaTestCase):
         self.assertFalse(report.quota_met)
         self.assertEqual(self.row_count("anomaly_events"), 300, "events are never quota-pruned")
 
+    def test_prunes_final_partial_ping_batch_when_quota_remains_unmet(self):
+        policy = QuotaPolicy(hard_cap_bytes=400_000, high_water_bytes=300_000, low_water_bytes=200_000)
+        self.seed_rows(100)
+        with self.db.write() as conn:
+            conn.executemany(
+                "INSERT INTO anomaly_events (ts_epoch, start_time, fault_code, confidence, evidence_json)"
+                " VALUES (?, 't', 'ISP_OUTAGE', 'HIGH', ?)",
+                [(T0 + i, "x" * 2000) for i in range(300)],
+            )
+        self.checkpoint()
+        with self.assertLogs("netpulse.storage.quota", "WARNING"):
+            report = QuotaEnforcer(self.db, self.guard, policy).enforce()
+        self.assertEqual(report.rows_deleted, 100)
+        self.assertEqual(self.row_count(), 0)
+        self.assertFalse(report.quota_met)
+
     def test_pruning_is_idempotent_once_under_the_limit(self):
         self.seed_rows(60_000)
         self.checkpoint()
@@ -167,40 +186,53 @@ class Gate3QuotaPruningTests(QuotaTestCase):
                 break
         self.assertGreaterEqual(self.db.size_bytes(), self.TARGET)
 
-        enforcer = QuotaEnforcer(self.db, ClockGuard(ManualClock()))
+        guard = ClockGuard(ManualClock())
+        enforcer = QuotaEnforcer(self.db, guard)
+        worker = StorageWorkers(MetricsStore(self.db), RingBuffer(), enforcer, guard)
         self.assertTrue(enforcer.over_high_water())
         first_before, last_before = self.bounds()
 
         latencies, errors = [], []
         stop = threading.Event()
 
-        def reader():
+        app = FastAPI()
+
+        @app.get("/test/telemetry")
+        def telemetry():
+            with self.db.read() as conn:
+                return [row[0] for row in conn.execute(
+                    "SELECT ts_minute FROM ping_agg_1m ORDER BY ts_minute DESC LIMIT 50"
+                )]
+
+        def reader(client):
             while not stop.is_set():
                 started = time.monotonic()
                 try:
-                    with self.db.read() as conn:
-                        conn.execute(
-                            "SELECT ts_minute FROM ping_agg_1m ORDER BY ts_minute DESC LIMIT 50"
-                        ).fetchall()
+                    response = client.get("/test/telemetry")
+                    if response.status_code != 200 or len(response.json()) != 50:
+                        errors.append(f"unexpected telemetry response: {response.status_code}")
                 except Exception as exc:  # noqa: BLE001 - reported by the assertion below
                     errors.append(exc)
                 latencies.append(time.monotonic() - started)
                 time.sleep(0.005)
 
-        thread = threading.Thread(target=reader)
-        thread.start()
-        started = time.monotonic()
-        try:
-            report = enforcer.enforce()
-        finally:
-            elapsed = time.monotonic() - started
-            stop.set()
-            thread.join(10)
+        with TestClient(app) as client:
+            thread = threading.Thread(target=reader, args=(client,))
+            thread.start()
+            started = time.monotonic()
+            try:
+                report = worker.tick().quota
+            finally:
+                elapsed = time.monotonic() - started
+                stop.set()
+                thread.join(10)
 
+        self.assertIsNotNone(report, "maintenance worker must run quota pruning")
         self.assertLess(elapsed, 5.0, f"pruning took {elapsed:.2f}s")
         self.assertLess(self.db.size_bytes(), 430 * MB)
         self.assertLess(report.size_after_bytes, 430 * MB)
         self.assertTrue(report.quota_met)
+        self.assertFalse(thread.is_alive(), "API reader must stop cleanly")
         self.assertEqual(errors, [], "concurrent API reads must not fail")
         self.assertGreater(len(latencies), 5)
         self.assertLess(max(latencies), 1.0, "concurrent reads must not be blocked")
@@ -276,6 +308,14 @@ class MinuteRollupTests(WorkersTestCase):
         self.clock.step_wall(-300)
         self.assertEqual(self.workers.tick().minutes_rolled, 0)
         self.assertEqual(self.row_count(), 1)
+
+    def test_worker_warns_on_backward_wall_clock_step(self):
+        self.workers.tick()
+        self.clock.advance(1)
+        self.clock.step_wall(-300)
+        with self.assertLogs("netpulse.core.clock", "WARNING") as logs:
+            self.workers.tick()
+        self.assertEqual(logs.records[0].event, "wall_clock_regression")
 
 
 class ScheduleTests(WorkersTestCase):

@@ -3,6 +3,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from job_support import AUTH, ENDPOINT, K1, K2, FakeJobRunner, RuntimeFixture
 
@@ -318,6 +319,26 @@ class JobServiceHttpTests(unittest.TestCase):
         self.assertEqual((replay.json()["status"], replay.json()["reason"]), ("FAILED", "INTERNAL_ERROR"))
         self.assertNotIn("boom", replay.text)
 
+    def test_unserializable_job_result_is_recorded_as_failed(self):
+        outcome = JobOutcome(JobStatus.COMPLETED, extra={"invalid": object()})
+        self.start(runner=FakeJobRunner(outcome=outcome))
+        with self.assertLogs("netpulse.core.jobs", "ERROR"):
+            self.post(K1)
+            wait_for(lambda: self.fixture.job_rows()[0]["job_status"] == "FAILED")
+        replay = self.post(K1)
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json()["reason"], "INTERNAL_ERROR")
+        self.assertEqual(self.post(K2).status_code, 202)
+
+    def test_persistent_store_failure_stops_admitting_jobs(self):
+        self.start()
+        with mock.patch.object(
+            self.fixture.runtime.idempotency, "complete", side_effect=RuntimeError("storage unavailable")
+        ), self.assertLogs("netpulse.core.jobs", "CRITICAL"):
+            self.post(K1)
+            wait_for(lambda: self.fixture.runtime.lifecycle.draining)
+        self.assertEqual(self.post(K2).status_code, 503)
+
     def test_deferred_outcome_is_stored_with_its_reason(self):
         outcome = JobOutcome(JobStatus.DEFERRED, "BACKGROUND_TRAFFIC")
         self.start(runner=FakeJobRunner(outcome=outcome))
@@ -373,13 +394,18 @@ class TracePropagationGateTests(unittest.TestCase):
         fixture = RuntimeFixture(runner=runner)
         self.addCleanup(fixture.close)
         with fixture.client() as client:
-            with self.assertLogs("netpulse.core.jobs", "INFO") as logs:
+            with self.assertLogs("netpulse", "INFO") as logs:
                 response = client.post(
                     ENDPOINT, headers={**AUTH, "Idempotency-Key": K1, "X-Trace-Id": TRACE}
                 )
                 self.assertTrue(runner.started.wait(5))
                 self.assertEqual(response.json()["trace_id"], TRACE)
                 self.assertEqual(response.headers["X-Trace-Id"], TRACE)
+                conflict = client.post(
+                    ENDPOINT, headers={**AUTH, "Idempotency-Key": K2, "X-Trace-Id": TRACE}
+                )
+                self.assertEqual(conflict.status_code, 409)
+                self.assertEqual(conflict.json()["error"]["trace_id"], TRACE)
                 runner.release.set()
                 wait_for(lambda: fixture.job_rows()[0]["job_status"] == "COMPLETED")
 
@@ -396,6 +422,8 @@ class TracePropagationGateTests(unittest.TestCase):
         lifecycle = [r for r in logs.records if getattr(r, "event", "") in ("job_started", "job_finished")]
         first_job_events = [r for r in lifecycle if r.trace_id == TRACE]
         self.assertEqual({r.event for r in first_job_events}, {"job_started", "job_finished"})
+        requests = [r for r in logs.records if getattr(r, "event", "") == "request" and r.trace_id == TRACE]
+        self.assertEqual({r.status for r in requests}, {202, 409})
         self.assertEqual(replay.json()["trace_id"], TRACE, "a replay reports the original trace_id")
 
     def test_conflict_envelope_carries_the_new_requests_trace_id(self):
