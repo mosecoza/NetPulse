@@ -202,27 +202,45 @@ class JobService:
         logger.info("job started", extra={"event": "job_started", "run_id": record.run_id})
         try:
             outcome = await self._runner.run(ctx)
+            if not isinstance(outcome, JobOutcome):
+                raise TypeError(f"runner returned {type(outcome).__name__}, not JobOutcome")
         except asyncio.CancelledError:
-            logger.info("job cancelled", extra={"event": "job_cancelled", "run_id": record.run_id})
-            raise
+            task = asyncio.current_task()
+            if task is not None and task.cancelling() > 0:
+                logger.info("job cancelled", extra={"event": "job_cancelled", "run_id": record.run_id})
+                raise
+            # The runner raised CancelledError by itself; nobody asked us to stop.
+            logger.error("job cancelled itself", extra={"event": "job_failed", "run_id": record.run_id})
+            outcome = JobOutcome(JobStatus.FAILED, JobFailureReason.INTERNAL_ERROR)
         except Exception:
             logger.exception("job crashed", extra={"event": "job_failed", "run_id": record.run_id})
             outcome = JobOutcome(JobStatus.FAILED, JobFailureReason.INTERNAL_ERROR)
         await self._finish(record, outcome)
 
     async def _finish(self, record: JobRecord, outcome: JobOutcome) -> None:
-        body = terminal_response(
-            record.run_id, record.trace_id, outcome.status, outcome.reason, outcome.extra
-        )
-        stored = await asyncio.to_thread(
-            lambda: self._store.complete(
-                endpoint=record.endpoint,
-                key=record.key,
-                status=outcome.status,
-                response=body,
-                now_epoch=utc_epoch(self._guard.utc_now()),
+        """Persist the terminal state. A record must never be left RUNNING by a bad outcome."""
+        try:
+            stored = await self._complete(record, outcome)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            logger.exception(
+                "job result could not be stored", extra={"event": "job_store_failed", "run_id": record.run_id}
             )
-        )
+            fallback = JobOutcome(JobStatus.FAILED, JobFailureReason.INTERNAL_ERROR)
+            try:
+                stored = await self._complete(record, fallback)
+                outcome = fallback
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.critical(
+                    "job left RUNNING: storage unavailable",
+                    extra={"event": "job_stuck", "run_id": record.run_id},
+                    exc_info=True,
+                )
+                self._lifecycle.begin_draining()
+                return
         logger.info(
             "job finished",
             extra={
@@ -233,4 +251,17 @@ class JobService:
             },
         )
 
-
+    async def _complete(self, record: JobRecord, outcome: JobOutcome) -> bool:
+        body = terminal_response(
+            record.run_id, record.trace_id, outcome.status, outcome.reason, outcome.extra
+        )
+        now_epoch = utc_epoch(self._guard.utc_now())
+        return await asyncio.to_thread(
+            lambda: self._store.complete(
+                endpoint=record.endpoint,
+                key=record.key,
+                status=outcome.status,
+                response=body,
+                now_epoch=now_epoch,
+            )
+        )

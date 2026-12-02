@@ -9,6 +9,7 @@ import threading
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from support import BASE_URL, TOKEN
 
 from netpulse.api.app import create_app
 from netpulse.api.jobs import build_trigger_router
@@ -17,8 +18,6 @@ from netpulse.core.enums import JobStatus
 from netpulse.core.jobs import JobContext, JobOutcome
 from netpulse.core.trace import current_trace_id
 from netpulse.runtime import Runtime
-
-from support import BASE_URL, TOKEN
 
 ENDPOINT = "/api/speedtest/run"
 AUTH = {"X-NetPulse-Token": TOKEN}

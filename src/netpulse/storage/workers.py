@@ -57,6 +57,7 @@ class StorageWorkers:
 
     def tick(self) -> TickReport:
         report = TickReport()
+        self._guard.check_wall_clock()
         now = self._guard.utc_now()
         now_epoch = utc_epoch(now)
         local = now.astimezone()

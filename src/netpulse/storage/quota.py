@@ -96,13 +96,17 @@ class QuotaEnforcer:
         batch = self.policy.batch_rows
         while True:
             with self._db.write() as conn:
-                removed = 0
-                for table in ("ping_agg_1m", "wifi_agg_1m"):
-                    removed += conn.execute(
-                        f"DELETE FROM {table} WHERE rowid IN"
-                        f" (SELECT rowid FROM {table} ORDER BY ts_minute LIMIT ?)",
-                        (batch,),
-                    ).rowcount
+                removed = conn.execute(
+                    "DELETE FROM ping_agg_1m WHERE ts_minute <= COALESCE("
+                    "(SELECT ts_minute FROM ping_agg_1m ORDER BY ts_minute LIMIT 1 OFFSET ?),"
+                    " 9223372036854775807)",
+                    (batch - 1,),
+                ).rowcount
+                removed += conn.execute(
+                    "DELETE FROM wifi_agg_1m WHERE rowid IN"
+                    " (SELECT rowid FROM wifi_agg_1m ORDER BY ts_minute LIMIT ?)",
+                    (batch,),
+                ).rowcount
                 used = _used_bytes(conn)
             deleted += removed
             if used < self.policy.low_water_bytes:
@@ -116,11 +120,17 @@ class QuotaEnforcer:
     def _release_free_pages(self) -> int:
         calls = 0
         while True:
-            with self._db.write_autocommit() as conn:
-                if _freelist_count(conn) == 0:
+            with self._db.write() as conn:
+                free = _freelist_count(conn)
+                if free == 0:
                     return calls
-                conn.execute(f"PRAGMA incremental_vacuum({self.policy.vacuum_pages})")
-            calls += 1
+                # SQLite may reclaim only one page per invocation even when an
+                # argument is supplied. Group a bounded number in one transaction.
+                for _ in range(min(free, self.policy.vacuum_pages)):
+                    conn.execute(f"PRAGMA incremental_vacuum({self.policy.vacuum_pages})")
+                    calls += 1
+                if _freelist_count(conn) >= free:
+                    raise RuntimeError("incremental vacuum did not reclaim free pages")
 
     def _checkpoint(self) -> None:
         with self._db.write_autocommit() as conn:

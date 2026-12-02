@@ -87,10 +87,13 @@ class Database:
             conn.execute("BEGIN IMMEDIATE")
             try:
                 yield conn
+                conn.execute("COMMIT")
             except BaseException:
-                conn.execute("ROLLBACK")
+                # A failed COMMIT (disk full, deferred constraint) leaves the transaction
+                # open; without this the writer would be unusable until restart.
+                if conn.in_transaction:
+                    conn.execute("ROLLBACK")
                 raise
-            conn.execute("COMMIT")
 
     @contextmanager
     def write_autocommit(self) -> Iterator[sqlite3.Connection]:

@@ -8,7 +8,6 @@ import unittest
 from pathlib import Path
 
 from starlette.websockets import WebSocketDisconnect
-
 from support import BASE_URL, TOKEN, AppFixture
 
 from netpulse.core.config import LOOPBACK_HOST, Settings
@@ -52,6 +51,17 @@ class HostAndOriginTests(unittest.TestCase):
         self.assertEqual(ok.status_code, 200)
         self.assertEqual(self.client.post("/api/probe", headers=AUTH).status_code, 200)
 
+    def test_duplicate_origin_is_rejected(self):
+        response = self.client.post(
+            "/api/probe",
+            headers=[
+                ("X-NetPulse-Token", TOKEN),
+                ("Origin", "http://127.0.0.1:8080"),
+                ("Origin", "https://evil.example"),
+            ],
+        )
+        self.assert_forbidden(response)
+
     def test_all_mutating_methods_check_origin(self):
         for method in ("POST", "PUT", "PATCH", "DELETE"):
             response = self.client.request(
@@ -82,6 +92,13 @@ class TokenEnforcementTests(unittest.TestCase):
 
     def test_query_string_token_is_not_accepted_on_rest(self):
         self.assertEqual(self.client.get(f"/api/probe?token={TOKEN}").status_code, 401)
+
+    def test_duplicate_token_headers_are_rejected(self):
+        response = self.client.get(
+            "/api/probe",
+            headers=[("X-NetPulse-Token", TOKEN), ("X-NetPulse-Token", "wrong")],
+        )
+        self.assertEqual(response.status_code, 401)
 
     def test_openapi_schema_requires_the_token(self):
         self.assertEqual(self.client.get("/api/openapi.json").status_code, 401)

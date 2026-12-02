@@ -1,12 +1,15 @@
 """SPEC Phase 1 Gate 7 against a real server process: graceful stop and forced termination."""
 
+import contextlib
 import json
 import os
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 import urllib.error
@@ -151,6 +154,8 @@ class Gate7Tests(unittest.TestCase):
         self.assertTrue(process_alive(child["pid"]))
 
         with connect(f"ws://127.0.0.1:{server.port}/ws/probe?token={TOKEN}", open_timeout=5) as ws:
+            status, _ = server.request("POST", "/api/test/hold-write")
+            self.assertEqual(status, 200)
             began = time.monotonic()
             server.stop_gracefully()
             frame = json.loads(ws.recv(timeout=10))
@@ -163,6 +168,7 @@ class Gate7Tests(unittest.TestCase):
         elapsed = time.monotonic() - began
 
         self.assertEqual(exit_code, 0, server.logs())
+        self.assertNotIn(TOKEN, server.logs())
         self.assertLess(elapsed, 10.0, "shutdown must finish within 10 seconds")
         time.sleep(0.3)
         self.assertFalse(process_alive(child["pid"]), "owned child must be reaped")
@@ -172,6 +178,8 @@ class Gate7Tests(unittest.TestCase):
         self.assertLess(finished[0]["duration_seconds"], 10.0)
 
         restarted = self.start("two")
+        with contextlib.closing(sqlite3.connect(self.data_dir / "netpulse.db")) as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM shutdown_test_write").fetchone()[0], 1)
         body = self.assert_stable_replay(restarted, K1, "DAEMON_SHUTDOWN")
         self.assertEqual(body["run_id"], started["run_id"])
         self.assertEqual(body["trace_id"], started["trace_id"])
@@ -184,10 +192,20 @@ class Gate7Tests(unittest.TestCase):
         server = self.start("one")
         status, started = server.request("POST", "/api/speedtest/run", K1)
         self.assertEqual(status, 202)
-        server.kill()
+        with connect(f"ws://127.0.0.1:{server.port}/ws/probe?token={TOKEN}", open_timeout=5) as ws:
+            status, _ = server.request("POST", "/api/test/hold-write")
+            self.assertEqual(status, 200)
+            server.kill()
+            with self.assertRaises(ConnectionClosed):
+                ws.recv(timeout=10)
         self.assertTrue((self.data_dir / "netpulse.db").exists())
 
         restarted = self.start("two")
+        with contextlib.closing(sqlite3.connect(self.data_dir / "netpulse.db")) as conn:
+            self.assertEqual(conn.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+            self.assertEqual(conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master WHERE name = 'shutdown_test_write'"
+            ).fetchone()[0], 0)
         reconciled = [e for e in restarted.log_events() if e.get("event") == "job_reconciled"]
         self.assertEqual([e["run_id"] for e in reconciled], [started["run_id"]])
         body = self.assert_stable_replay(restarted, K1, "DAEMON_RESTARTED")
@@ -196,6 +214,46 @@ class Gate7Tests(unittest.TestCase):
         self.assertEqual(status, 202)
         restarted.stop_gracefully()
         self.assertEqual(restarted.proc.wait(15), 0, restarted.logs())
+
+    def test_slow_inflight_request_is_cancelled_and_exit_is_nonzero(self):
+        server = self.start("slow")
+        def request():
+            try:
+                server.request("GET", "/api/test/slow")
+            except (OSError, TimeoutError):
+                pass
+
+        thread = threading.Thread(target=request)
+        thread.start()
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            if any(event.get("event") == "slow_started" for event in server.log_events()):
+                break
+            time.sleep(0.05)
+        else:
+            self.fail("slow request did not reach the server")
+        began = time.monotonic()
+        server.stop_gracefully()
+        exit_code = server.proc.wait(16)
+        thread.join(6)
+        self.assertNotEqual(exit_code, 0, server.logs())
+        self.assertLess(time.monotonic() - began, 14)
+        self.assertTrue(
+            any(
+                event.get("event") in {"shutdown_incomplete", "forced_exit"}
+                for event in server.log_events()
+            ),
+            server.logs(),
+        )
+
+    def test_task_ignoring_cancellation_cannot_hang_process_exit(self):
+        server = self.start("stubborn")
+        status, _ = server.request("POST", "/api/test/stubborn")
+        self.assertEqual(status, 200)
+        began = time.monotonic()
+        server.stop_gracefully()
+        self.assertNotEqual(server.proc.wait(13), 0, server.logs())
+        self.assertLess(time.monotonic() - began, 12)
 
 
 if __name__ == "__main__":

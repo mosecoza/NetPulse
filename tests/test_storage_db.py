@@ -78,6 +78,21 @@ class DatabaseSetupTests(DatabaseTestCase):
 
 
 class TransactionTests(DatabaseTestCase):
+    def test_failed_commit_rolls_back_and_writer_remains_usable(self):
+        with self.db.write() as conn:
+            conn.execute("PRAGMA defer_foreign_keys = ON")
+            conn.execute("CREATE TABLE parent (id INTEGER PRIMARY KEY)")
+            conn.execute("CREATE TABLE child (parent_id INTEGER REFERENCES parent(id) DEFERRABLE INITIALLY DEFERRED)")
+        with self.db.write_autocommit() as conn:
+            conn.execute("PRAGMA foreign_keys = ON")
+        with self.assertRaises(sqlite3.IntegrityError):
+            with self.db.write() as conn:
+                conn.execute("INSERT INTO child VALUES (1)")
+        with self.db.write() as conn:
+            conn.execute("INSERT INTO parent VALUES (1)")
+        with self.db.read() as conn:
+            self.assertEqual(conn.execute("SELECT COUNT(*) FROM child").fetchone()[0], 0)
+
     def count(self):
         with self.db.read() as conn:
             return conn.execute("SELECT COUNT(*) FROM settings").fetchone()[0]

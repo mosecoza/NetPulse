@@ -1,6 +1,5 @@
 import asyncio
 import json
-import logging
 import sys
 import tempfile
 import time
@@ -12,7 +11,6 @@ from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 from job_support import AUTH, ENDPOINT, K1, FakeJobRunner, RuntimeFixture
 
 from netpulse.core.config import Settings
-from netpulse.core.enums import JobFailureReason
 from netpulse.runtime import Runtime
 from netpulse.storage.database import Database
 from netpulse.storage.idempotency import IdempotencyStore
@@ -210,6 +208,27 @@ class TaskAndChildShutdownTests(RuntimeTestCase):
 
 
 class ShutdownContractTests(RuntimeTestCase):
+    def test_shutdown_after_monotonic_regression_closes_database(self):
+        from support import ManualClock
+
+        from netpulse.core.clock import MonotonicRegressionError
+
+        async def scenario():
+            clock = ManualClock()
+            runtime = self.runtime(clock=clock)
+            await runtime.start()
+            clock.mono -= 10
+            with self.assertLogs("netpulse.core.clock", "CRITICAL"):
+                with self.assertRaises(MonotonicRegressionError):
+                    runtime.guard.monotonic()
+            report = await runtime.shutdown()
+            return runtime, report
+
+        runtime, report = asyncio.run(scenario())
+        self.assertTrue(runtime.lifecycle.draining)
+        self.assertFalse(runtime.db.is_open)
+        self.assertTrue(report.clean, report.errors)
+
     def test_shutdown_is_idempotent_and_concurrent_calls_share_one_run(self):
         async def scenario():
             runtime = self.runtime()
@@ -245,6 +264,7 @@ class ShutdownContractTests(RuntimeTestCase):
 
     def test_default_guard_trips_the_fail_safe_on_monotonic_regression(self):
         from support import ManualClock
+
         from netpulse.core.clock import ClockGuard, MonotonicRegressionError
 
         runtime = self.runtime()

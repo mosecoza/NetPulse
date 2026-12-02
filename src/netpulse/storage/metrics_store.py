@@ -140,8 +140,29 @@ class MetricsStore:
             )
         return row
 
+    def refresh_daily_outage(self, ts_day: int) -> bool:
+        """Update only total_outage_sec on an existing daily row.
+
+        Resolving an event never creates or rebuilds a bucket: the current UTC day is
+        still accumulating minutes, and the scheduled rollup builds each day once it is
+        complete. Returns False when no daily row exists yet.
+        """
+        with self._db.write() as conn:
+            marks = ",".join("?" for _ in OUTAGE_FAULTS)
+            outage = conn.execute(
+                f"SELECT COALESCE(SUM(duration_sec), 0) FROM anomaly_events"
+                f" WHERE fault_code IN ({marks}) AND end_time IS NOT NULL"
+                f" AND ts_epoch >= ? AND ts_epoch < ?",
+                (*OUTAGE_FAULTS, ts_day, ts_day + SECONDS_PER_DAY),
+            ).fetchone()[0]
+            updated = conn.execute(
+                "UPDATE ping_agg_daily SET total_outage_sec = ? WHERE ts_day = ?",
+                (outage, ts_day),
+            ).rowcount
+        return updated == 1
+
     def prune_by_age(self, now_epoch: int) -> RetentionReport:
-        """Delete rows older than each tier's retention limit."""
+        """Delete rows whose bucket timestamps are older than their retention limit."""
         day = SECONDS_PER_DAY
         counts: dict[str, int] = {}
         plan = (
@@ -154,7 +175,7 @@ class MetricsStore:
         )
         with self._db.write() as conn:
             for key, table, column, days in plan:
-                cutoff = day_bucket(now_epoch) - days * day
+                cutoff = now_epoch - days * day
                 counts[key] = conn.execute(
                     f"DELETE FROM {table} WHERE {column} < ?", (cutoff,)
                 ).rowcount
@@ -171,6 +192,12 @@ class EventStore:
     def __init__(self, db: Database, metrics: MetricsStore) -> None:
         self._db = db
         self._metrics = metrics
+
+    def count_open(self) -> int:
+        with self._db.read() as conn:
+            return int(conn.execute(
+                "SELECT COUNT(*) FROM anomaly_events WHERE end_time IS NULL"
+            ).fetchone()[0])
 
     def open_event(
         self,
@@ -207,4 +234,4 @@ class EventStore:
             ).fetchone()
         if row is None:
             raise LookupError(f"no open anomaly event with id {event_id}")
-        self._metrics.recompute_daily(day_bucket(row["ts_epoch"]))
+        self._metrics.refresh_daily_outage(day_bucket(row["ts_epoch"]))
